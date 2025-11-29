@@ -6,9 +6,33 @@ const STORAGE_KEYS = {
   SALES: 'dtl_sales',
   CATEGORIES: 'dtl_categories',
   USER: 'dtl_user',
+  REPORT_HISTORY: 'dtl_report_history',
+  PRODUCT_HISTORY: 'dtl_product_history',
 };
 
-// ✅ Default Categories (Used only for first-time setup)
+export interface ReportHistory {
+  id: string;
+  title: string;
+  generatedDate: string;
+  generatedBy: string;
+  recordCount: number;
+  status: 'Completed' | 'Failed';
+  data: any[];
+}
+
+export interface ProductHistory {
+  id: string;
+  action: 'ADDED' | 'EDITED' | 'DELETED';
+  type: 'Product' | 'Category';
+  name: string;
+  details: string;
+  timestamp: string;
+  user: string;
+  previousData?: any;
+  newData?: any;
+}
+
+// ✅ Default Categories
 const defaultCategories: Category[] = [
   { id: '1', name: 'Rum', description: 'Rum products' },
   { id: '2', name: 'Beers', description: 'Beer products' },
@@ -69,17 +93,59 @@ const defaultProducts: Product[] = [
 ];
 
 export const StorageService = {
-  // ✅ Categories
+  // --- PRODUCT HISTORY LOGGING HELPER ---
+  getProductHistory: (): ProductHistory[] => {
+    const stored = localStorage.getItem(STORAGE_KEYS.PRODUCT_HISTORY);
+    return stored ? JSON.parse(stored) : [];
+  },
+
+  logProductAction: (
+    action: 'ADDED' | 'EDITED' | 'DELETED', 
+    type: 'Product' | 'Category', 
+    name: string, 
+    details: string,
+    previousData?: any,
+    newData?: any
+  ) => {
+    const history = StorageService.getProductHistory();
+    const user = StorageService.getCurrentUser();
+    
+    const newLog: ProductHistory = {
+      id: Date.now().toString(),
+      action,
+      type,
+      name,
+      details,
+      timestamp: new Date().toISOString(),
+      user: user?.fullName || 'Unknown User',
+      previousData,
+      newData
+    };
+
+    // Keep last 100 actions
+    const updated = [newLog, ...history].slice(0, 100);
+    localStorage.setItem(STORAGE_KEYS.PRODUCT_HISTORY, JSON.stringify(updated));
+  },
+
+  // --- REPORT HISTORY ---
+  getReportHistory: (): ReportHistory[] => {
+    const stored = localStorage.getItem(STORAGE_KEYS.REPORT_HISTORY);
+    return stored ? JSON.parse(stored) : [];
+  },
+
+  addReportHistory: (report: ReportHistory) => {
+    const history = StorageService.getReportHistory();
+    const updatedHistory = [report, ...history].slice(0, 50);
+    localStorage.setItem(STORAGE_KEYS.REPORT_HISTORY, JSON.stringify(updatedHistory));
+  },
+
+  // --- CATEGORIES ---
   getCategories: (): Category[] => {
     const stored = localStorage.getItem(STORAGE_KEYS.CATEGORIES);
-
-    // If no data exists yet, load the defaults
     if (!stored) {
       localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(defaultCategories));
       return defaultCategories;
     }
-
-    // ✅ FIXED: Simply return what is saved. Do not force-reset defaults.
     return JSON.parse(stored);
   },
 
@@ -91,23 +157,32 @@ export const StorageService = {
     const categories = StorageService.getCategories();
     categories.push(category);
     StorageService.saveCategories(categories);
+    StorageService.logProductAction('ADDED', 'Category', category.name, `New category created`, null, category);
   },
 
   updateCategory: (id: string, updates: Partial<Category>) => {
     const categories = StorageService.getCategories();
     const index = categories.findIndex((c) => c.id === id);
     if (index !== -1) {
-      categories[index] = { ...categories[index], ...updates };
+      const oldCategory = { ...categories[index] };
+      const newCategory = { ...categories[index], ...updates };
+      categories[index] = newCategory;
       StorageService.saveCategories(categories);
+      StorageService.logProductAction('EDITED', 'Category', newCategory.name, `Updated details`, oldCategory, newCategory);
     }
   },
 
   deleteCategory: (id: string) => {
-    const categories = StorageService.getCategories().filter((c) => c.id !== id);
-    StorageService.saveCategories(categories);
+    const categories = StorageService.getCategories();
+    const cat = categories.find(c => c.id === id);
+    if (cat) {
+      const filtered = categories.filter((c) => c.id !== id);
+      StorageService.saveCategories(filtered);
+      StorageService.logProductAction('DELETED', 'Category', cat.name, `Category removed`, cat, null);
+    }
   },
 
-  // ✅ Products
+  // --- PRODUCTS ---
   getProducts: (): Product[] => {
     const stored = localStorage.getItem(STORAGE_KEYS.PRODUCTS);
     if (!stored) {
@@ -125,23 +200,37 @@ export const StorageService = {
     const products = StorageService.getProducts();
     products.push(product);
     StorageService.saveProducts(products);
+    StorageService.logProductAction('ADDED', 'Product', product.name, `Added with ${product.quantity} ${product.unit}`, null, product);
   },
 
-  updateProduct: (id: string, updates: Partial<Product>) => {
+  // ✅ MODIFIED: Added skipLog parameter
+  updateProduct: (id: string, updates: Partial<Product>, skipLog: boolean = false) => {
     const products = StorageService.getProducts();
     const index = products.findIndex((p) => p.id === id);
     if (index !== -1) {
-      products[index] = { ...products[index], ...updates };
+      const oldProduct = { ...products[index] };
+      const newProduct = { ...products[index], ...updates };
+      products[index] = newProduct;
       StorageService.saveProducts(products);
+      
+      // ✅ Only log if skipLog is false
+      if (!skipLog) {
+        StorageService.logProductAction('EDITED', 'Product', newProduct.name, `Product updated`, oldProduct, newProduct);
+      }
     }
   },
 
   deleteProduct: (id: string) => {
-    const products = StorageService.getProducts().filter((p) => p.id !== id);
-    StorageService.saveProducts(products);
+    const products = StorageService.getProducts();
+    const prod = products.find(p => p.id === id);
+    if (prod) {
+      const filtered = products.filter((p) => p.id !== id);
+      StorageService.saveProducts(filtered);
+      StorageService.logProductAction('DELETED', 'Product', prod.name, `SKU: ${prod.sku}`, prod, null);
+    }
   },
 
-  // ✅ Transactions
+  // --- TRANSACTIONS ---
   getTransactions: (): StockTransaction[] => {
     const stored = localStorage.getItem(STORAGE_KEYS.TRANSACTIONS);
     return stored ? JSON.parse(stored) : [];
@@ -157,7 +246,7 @@ export const StorageService = {
     StorageService.saveTransactions(transactions);
   },
 
-  // ✅ Sales
+  // --- SALES ---
   getSales: (): Sale[] => {
     const stored = localStorage.getItem(STORAGE_KEYS.SALES);
     return stored ? JSON.parse(stored) : [];
@@ -173,7 +262,7 @@ export const StorageService = {
     StorageService.saveSales(sales);
   },
 
-  // ✅ User Session
+  // --- USER SESSION ---
   getCurrentUser: (): User | null => {
     const stored = localStorage.getItem(STORAGE_KEYS.USER);
     return stored ? JSON.parse(stored) : null;
@@ -187,7 +276,7 @@ export const StorageService = {
     }
   },
 
-  // ✅ Auth
+  // --- AUTH ---
   login: (username: string, password: string): User | null => {
     if (username === 'admin' && password === '123') {
       const user: User = {

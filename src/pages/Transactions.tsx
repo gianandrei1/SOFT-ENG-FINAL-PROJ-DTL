@@ -86,7 +86,13 @@ const Transactions = () => {
       // If it was +10 (IN), we subtract 10.
       // If it was -5 (OUT), we subtract -5 (which adds 5).
       const revertedQuantity = product.quantity - tx.quantity;
-      StorageService.updateProduct(product.id, { quantity: revertedQuantity });
+
+      // ✅ Pass 'true' to skip logging this as a product edit
+      StorageService.updateProduct(
+        product.id,
+        { quantity: revertedQuantity },
+        true
+      );
     }
 
     // 2. Delete Transaction from Storage
@@ -134,9 +140,6 @@ const Transactions = () => {
     if (editingTransaction) {
       // --- EDIT MODE ---
       // 1. Revert the OLD transaction first
-      // If we are editing the product itself, we need to revert stock on the OLD product ID,
-      // but for simplicity, we assume Product ID doesn't change or we handle it on the current product list.
-      // We essentially undo the previous math.
       const oldProduct = products.find(
         (p) => p.id === editingTransaction.productId
       );
@@ -146,14 +149,16 @@ const Transactions = () => {
           oldProduct.quantity - editingTransaction.quantity;
 
         // 2. Apply NEW transaction to the (potentially new) product
-        // Note: If productId changed, stockWithoutOldTx applies to oldProduct, and we calculate new for current `product`.
         if (oldProduct.id === productId) {
           finalStockQuantity = stockWithoutOldTx;
         } else {
           // If product changed, save the revert to the old product immediately
-          StorageService.updateProduct(oldProduct.id, {
-            quantity: stockWithoutOldTx,
-          });
+          // ✅ Pass 'true' to skip log
+          StorageService.updateProduct(
+            oldProduct.id,
+            { quantity: stockWithoutOldTx },
+            true
+          );
           // And start fresh with the new product
           finalStockQuantity = product.quantity;
         }
@@ -163,9 +168,7 @@ const Transactions = () => {
     // Apply the NEW transaction logic
     if (transactionType === "ADJUSTMENT") {
       finalStockQuantity = quantityInput; // Direct set
-      // For adjustments, the "signedQuantity" stored is the diff, but simpler to just store the diff for history?
-      // For this system's logic shown in previous files, let's keep consistency:
-      // We need to calculate what the "Change" was for the history log.
+      // For adjustments, calculate the difference for the log
       signedQuantity =
         quantityInput -
         (editingTransaction
@@ -213,7 +216,12 @@ const Transactions = () => {
     }
 
     // Update Product Stock
-    StorageService.updateProduct(productId, { quantity: finalStockQuantity });
+    // ✅ Pass 'true' to skip logging this as a product edit
+    StorageService.updateProduct(
+      productId,
+      { quantity: finalStockQuantity },
+      true
+    );
 
     loadData();
     setIsDialogOpen(false);
@@ -221,16 +229,17 @@ const Transactions = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      {/* Layout Update: Stack vertically on mobile, row on desktop */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-bold mb-2">Transactions</h1>
+          <h1 className="text-3xl md:text-4xl font-bold mb-2">Transactions</h1>
           <p className="text-muted-foreground">Stock movement history</p>
         </div>
         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
           <DialogTrigger asChild>
             <Button
               onClick={openNewTransaction}
-              className="bg-gradient-red glow-red"
+              className="bg-gradient-red glow-red w-full md:w-auto"
             >
               <Plus className="h-4 w-4 mr-2" />
               New Transaction
@@ -309,7 +318,6 @@ const Transactions = () => {
               <div className="space-y-2">
                 <div className="flex justify-between">
                   <Label htmlFor="reason">Reason / Notes</Label>
-                  {/* ✅ Character Counter */}
                   <span
                     className={`text-xs ${
                       reasonInput.length >= 50
@@ -326,7 +334,7 @@ const Transactions = () => {
                   placeholder="e.g., Received from supplier"
                   className="bg-secondary border-primary/20 resize-none"
                   rows={3}
-                  maxLength={50} // ✅ Limit to 50 chars
+                  maxLength={50}
                   value={reasonInput}
                   onChange={(e) => setReasonInput(e.target.value)}
                 />
@@ -369,9 +377,9 @@ const Transactions = () => {
                   <div
                     className={`p-3 rounded-lg ${
                       transaction.transactionType === "IN"
-                        ? "bg-primary/20 text-primary"
+                        ? "bg-emerald-500/10 text-emerald-500" // ✅ Green for IN
                         : transaction.transactionType === "OUT"
-                        ? "bg-accent/20 text-accent"
+                        ? "bg-red-500/10 text-red-500" // ✅ Red for OUT
                         : "bg-muted/20 text-muted-foreground"
                     }`}
                   >
@@ -388,13 +396,13 @@ const Transactions = () => {
                     <div className="flex items-center gap-2 mb-1">
                       <p className="font-semibold">{transaction.productName}</p>
                       <Badge
-                        variant={
+                        className={`${
                           transaction.transactionType === "IN"
-                            ? "default"
+                            ? "bg-emerald-500 hover:bg-emerald-600 text-white"
                             : transaction.transactionType === "OUT"
-                            ? "secondary"
-                            : "outline"
-                        }
+                            ? "bg-red-500 hover:bg-red-600 text-white"
+                            : "bg-secondary text-secondary-foreground"
+                        }`}
                       >
                         {transaction.transactionType}
                       </Badge>
@@ -408,16 +416,18 @@ const Transactions = () => {
                   <div className="text-right flex items-center gap-4">
                     <p
                       className={`text-2xl font-bold font-mono ${
-                        transaction.quantity >= 0
-                          ? "text-primary"
-                          : "text-accent"
+                        transaction.transactionType === "IN"
+                          ? "text-emerald-500" // ✅ Green text
+                          : transaction.transactionType === "OUT"
+                          ? "text-red-500" // ✅ Red text
+                          : "text-foreground"
                       }`}
                     >
                       {transaction.quantity >= 0 ? "+" : ""}
                       {transaction.quantity}
                     </p>
 
-                    {/* ✅ Edit & Delete Actions */}
+                    {/* Edit & Delete Actions */}
                     <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       <Button
                         size="icon"
